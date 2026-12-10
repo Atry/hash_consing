@@ -86,6 +86,46 @@ linked_index(Link, Index) :-
     stored_layer(Link, link(slot(Index), _)).   % the inner slot/1 is an Id
 ```
 
+### Terms with binders: higher-order abstract syntax
+
+A term in higher-order abstract syntax uses a Prolog variable for each bound
+variable, so even a closed one is not ground. The option `binders` of
+`rewritten/2` names the argument positions that bind a variable, and makes
+every constructor of the directive a variant constructor:
+
+```prolog
+:- hash_consing:rewritten([abstraction(_, _), combination(_, _)],
+                          [binders([abstraction(binder, _)])]).
+
+:- table reduced/2.
+
+reduced(abstraction(Variable, Body), abstraction(Variable, Body)).
+reduced(combination(Function, Argument), Value) :-
+    reduced(Function, Abstraction),
+    substituted(Abstraction, Argument, Instance),
+    reduced(Instance, Value).
+
+substituted(abstraction(Argument, Body), Argument, Body).
+```
+
+A closed instance, one whose every variable is bound inside it, is interned
+by variant, so `abstraction(X, X)` and `abstraction(Y, Y)` are one Id; an open
+instance, such as the body `combination(X, X)` of `abstraction(X,
+combination(X, X))`, stays a plain term inside the layer of its abstraction.
+Reading an Id gives a fresh copy, so the head of `substituted/3` binds the
+copy's variable to the argument and its body is the instance, with no
+`copy_term/2`. Each call of a tabled predicate in such a file normalizes its
+arguments with `hash_consing:normalized/2`, a bound one before the call and
+the answer of an unbound one after it, so the instance, closed by the
+binding but still plain, is an Id again before it keys a table; a call from
+another file normalizes nothing. Take a term of a variant constructor apart
+in a clause head, which reads an Id and a plain term alike, not by
+unification in a body goal. A head matched against a plain term binds that
+term's own variables, so copy a plain abstraction before binding its
+binder. Two Ids are equal when their terms are variants, which for terms in
+higher-order abstract syntax is alpha-equivalence as long as each binder has
+a variable of its own.
+
 ## Templates are patterns
 
 What is interned is chosen by patterns, not by constructors. A template is
@@ -175,6 +215,15 @@ as it was when interned, and `setarg/3` or `nb_setarg/3` on the original or
 on a layer read back changes that copy only. Keep mutable cells (thunks,
 memory cells updated in place) out of the store. Never mutate an Id: a
 handle that is not one the store gave crashes the process.
+
+## Changes in 0.4.0
+
+- The option `binders` of `rewritten/2` declares variant constructors:
+  closed instances with variables are interned by variant, open ones stay
+  plain, and calls of tabled predicates normalize their arguments.
+- `intern/2` takes a closed term; a ground term is closed, so a file without
+  the option sees no change.
+- New predicate: `normalized/2`.
 
 ## Incompatible changes in 0.3.0
 

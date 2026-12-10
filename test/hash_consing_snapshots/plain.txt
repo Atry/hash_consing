@@ -8,11 +8,11 @@ doubled(A, '__hash_consed_pair/2'(B)) :-
         ),
         (   var(B),
             ground(pair(A, A))
-        ->  hash_consing:intern(pair(A, A), '__hash_consed_pair/2'(B))
+        ->  hash_consing:upserted(pair(A, A), '__hash_consed_pair/2'(B))
         ;   true
         ),
         (   var(B)
-        ->  hash_consing:intern(pair(A, A), '__hash_consed_pair/2'(B))
+        ->  hash_consing:upserted(pair(A, A), '__hash_consed_pair/2'(B))
         ;   true
         )
     ).
@@ -32,20 +32,20 @@ swapped('__hash_consed_pair/2'(A), '__hash_consed_pair/2'(B)) :-
         ),
         (   var(A),
             ground(pair(D, C))
-        ->  hash_consing:intern(pair(D, C), '__hash_consed_pair/2'(A))
+        ->  hash_consing:upserted(pair(D, C), '__hash_consed_pair/2'(A))
         ;   true
         ),
         (   var(B),
             ground(pair(C, D))
-        ->  hash_consing:intern(pair(C, D), '__hash_consed_pair/2'(B))
+        ->  hash_consing:upserted(pair(C, D), '__hash_consed_pair/2'(B))
         ;   true
         ),
         (   var(A)
-        ->  hash_consing:intern(pair(D, C), '__hash_consed_pair/2'(A))
+        ->  hash_consing:upserted(pair(D, C), '__hash_consed_pair/2'(A))
         ;   true
         ),
         (   var(B)
-        ->  hash_consing:intern(pair(C, D), '__hash_consed_pair/2'(B))
+        ->  hash_consing:upserted(pair(C, D), '__hash_consed_pair/2'(B))
         ;   true
         )
     ).

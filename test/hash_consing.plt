@@ -1,7 +1,7 @@
 %   THE TEST OF THE HASH_CONSING LIBRARY, run from the root of the pack as
 %       swipl -p library=prolog --stack-limit=32m --table-space=32m \
 %             -g run_tests -t halt test/hash_consing.plt
-%   Twelve plunit units, 86 tests. One unit per fixture file of
+%   Thirteen plunit units, 102 tests. One unit per fixture file of
 %   `hash_consing_fixtures/`, whose setup loads the fixture: its test
 %   `snapshot` requires the errors the load raised, then the clauses the
 %   load produced, rendered as text, to be byte for byte the file of
@@ -33,7 +33,8 @@
 %   `steps`, `inner_dispatch`, `reconfigured` and `calculus/1` declare
 %   `apply/2` with `apply(*, _)`, so `spines` and `deep_calculus/1`, whose
 %   template for applications is nested, name them `application/2`, and
-%   `patterns` names its own `app/2`, `abs/1` and `ref/1`. The unit
+%   `patterns` names its own `app/2`, `abs/1` and `ref/1`; `binders` declares
+%   `abstraction/2` and `combination/2` variant constructors. The unit
 %   `declarations` names constructors no other unit uses. The store and the
 %   spellings of the shapes are shared too, so a count of either is only
 %   compared before and after.
@@ -53,8 +54,8 @@
 
 :- use_module(library(plunit)).
 :- use_module(library(hash_consing),
-              [intern/2, represented/2, is_id/1, externalized/2, internalized/3, declared/1,
-               store_property/1, store_growth_bounded/1]).
+              [intern/2, represented/2, is_id/1, externalized/2, internalized/3, normalized/2,
+               declared/1, store_property/1, store_growth_bounded/1]).
 :- use_module(library(aggregate), [aggregate_all/3]).
 :- use_module(library(lists), [member/2, append/3]).
 :- use_module(library(readutil), [read_file_to_string/3]).
@@ -332,10 +333,13 @@ fixture(patterns, 'hash_consing_fixtures/patterns.pl', patterns,
 fixture(layers, 'hash_consing_fixtures/layers.pl', layers,
         [slot_made/2, slot_index/2, slot_read/2, linked_index/2, marked_name/2,
          is_slot/1]).
+fixture(binders, 'hash_consing_fixtures/binders.pl', binders,
+        [reduced/2, substituted/3, combined/3, instantiated/3, instance/3]).
 
 calculus([apply(*, _), lambda(_), variable(_), closure_a(_), closure_b]).
 deep_calculus([application(application(*, _), _), lambda(_), variable(_), closure(_)]).
 patterns_templates([app(abs(_), _), app(app(*, _), _), app(_, ref(_)), abs(_), ref(_)]).
+binders_templates([abstraction(_, _), combination(_, _)]).
 
 %   ---- the units ----
 
@@ -923,6 +927,171 @@ budgeted_halves(Main, Budget, Numbers) :-
           error(resource_error(hash_consing_store), _),
           Outcome = raised),
     thread_send_message(Main, outcome(Outcome)).
+
+%   ---- binders: closed terms interned by variant ----
+
+:- begin_tests(binders, [setup(fixture_loaded(binders)), timeout(1)]).
+
+test(snapshot, [true(Rendered == Snapshot)]) :-
+    fixture_rendered(binders, Rendered),
+    snapshot_read(binders, Snapshot).
+
+%   Two closed terms that differ in the names of their bound variables only
+%   are variants, and the store keys a closed term by variant.
+test(alpha_equivalent_closed_terms_are_one_id) :-
+    binders_templates(Templates),
+    internalized(Templates, abstraction(X, combination(X, X)), First),
+    internalized(Templates, abstraction(Y, combination(Y, Y)), Second),
+    is_id(First),
+    First == Second.
+
+%   λx. λy. x y and λx. λy. y x share their variables differently.
+test(other_sharing_is_another_id) :-
+    binders_templates(Templates),
+    internalized(Templates, abstraction(X, abstraction(Y, combination(X, Y))), First),
+    internalized(Templates, abstraction(Z, abstraction(W, combination(W, Z))), Second),
+    First \== Second.
+
+%   x x has the free variable x: it stays a plain term over the caller's
+%   own variable.
+test(open_term_stays_plain) :-
+    binders_templates(Templates),
+    internalized(Templates, combination(X, X), Represented),
+    \+ is_id(Represented),
+    Represented = combination(Function, Argument),
+    Function == X,
+    Argument == X.
+
+%   λx. x (λy. y): the body x (λy. y) is open and stays plain inside the
+%   layer, its closed argument λy. y an Id.
+test(open_body_is_plain_inside_the_layer) :-
+    binders_templates(Templates),
+    internalized(Templates, abstraction(X, combination(X, abstraction(Y, Y))), Abstraction),
+    represented(abstraction(Variable, Body), Abstraction),
+    \+ is_id(Body),
+    Body = combination(Function, Argument),
+    Function == Variable,
+    internalized(Templates, abstraction(Z, Z), Identity),
+    Argument == Identity.
+
+%   Each read of an Id gives a copy with variables of its own; binding one
+%   copy's variable leaves the store and the other copies as they were.
+test(a_read_gives_a_fresh_copy) :-
+    binders_templates(Templates),
+    internalized(Templates, abstraction(X, X), Identity),
+    represented(abstraction(FirstVariable, _), Identity),
+    represented(abstraction(SecondVariable, _), Identity),
+    FirstVariable \== SecondVariable,
+    FirstVariable = bound,
+    var(SecondVariable),
+    represented(abstraction(ThirdVariable, _), Identity),
+    var(ThirdVariable).
+
+%   (λx. x) (λy. y) reduces to λz. z.
+test(reduced_identity) :-
+    binders_templates(Templates),
+    internalized(Templates, combination(abstraction(X, X), abstraction(Y, Y)), Term),
+    findall(Value, binders:reduced(Term, Value), [Value]),
+    internalized(Templates, abstraction(Z, Z), Expected),
+    Value == Expected.
+
+%   (λx. λy. x) (λz. z) reduces to λy. λz. z: the instance λy. (λz. z) is a
+%   plain term whose variable x was bound by the β step, and the tabled call
+%   normalizes it to the Id of λa. λb. b.
+test(reduced_curried) :-
+    binders_templates(Templates),
+    internalized(Templates, combination(abstraction(X, abstraction(_, X)), abstraction(Z, Z)), Term),
+    findall(Value, binders:reduced(Term, Value), [Value]),
+    internalized(Templates, abstraction(_, abstraction(B, B)), Expected),
+    Value == Expected.
+
+%   (λx. (λf. f) (λy. x y)) (λa. a), where x reaches λy. x y as a captured
+%   variable, and (λp. λq. p q) (λb. b), where it is a parameter, reduce to
+%   the same function λy. (λa. a) y, one Id.
+test(captured_and_passed_values_meet) :-
+    binders_templates(Templates),
+    internalized(Templates,
+                 combination(abstraction(X, combination(abstraction(F, F),
+                                                        abstraction(Y, combination(X, Y)))),
+                             abstraction(A, A)),
+                 Captured),
+    internalized(Templates,
+                 combination(abstraction(P, abstraction(Q, combination(P, Q))),
+                             abstraction(B, B)),
+                 Passed),
+    findall(Value, binders:reduced(Captured, Value), [CapturedValue]),
+    findall(Value, binders:reduced(Passed, Value), [PassedValue]),
+    CapturedValue == PassedValue,
+    internalized(Templates, abstraction(Z, combination(abstraction(C, C), Z)), Expected),
+    CapturedValue == Expected.
+
+%   A body goal that builds a closed instance gives its Id.
+test(closed_instance_built_is_an_id) :-
+    binders_templates(Templates),
+    internalized(Templates, abstraction(X, X), Identity),
+    binders:combined(Identity, Identity, Combination),
+    internalized(Templates, combination(abstraction(Y, Y), abstraction(Z, Z)), Expected),
+    Combination == Expected.
+
+%   A body goal that builds an open instance leaves it plain.
+test(open_instance_built_stays_plain) :-
+    binders_templates(Templates),
+    internalized(Templates, abstraction(X, X), Identity),
+    binders:combined(Free, Identity, Combination),
+    \+ is_id(Combination),
+    Combination = combination(Function, Argument),
+    Function == Free,
+    Argument == Identity.
+
+%   A binder position that holds no variable cannot be told open or closed.
+test(a_bound_binder_raises, [throws(error(type_error(variable, bound), _))]) :-
+    normalized(abstraction(bound, bound), _).
+
+%   intern/2 takes a closed term only.
+test(an_open_term_is_not_interned, [throws(error(instantiation_error, _))]) :-
+    intern(combination(X, X), _).
+
+%   Two abstractions binding one shared variable are a variant of no term
+%   whose binders are distinct, and so another Id.
+test(a_shared_binder_variable_is_another_variant) :-
+    binders_templates(Templates),
+    internalized(Templates,
+                 abstraction(X, combination(abstraction(Y, combination(X, Y)),
+                                            abstraction(Y, combination(X, Y)))),
+                 Shared),
+    internalized(Templates,
+                 abstraction(Z, combination(abstraction(V, combination(Z, V)),
+                                            abstraction(W, combination(Z, W)))),
+                 Distinct),
+    Shared \== Distinct.
+
+%   Every inference limit from 1 to 300 on the interning of a fresh closed
+%   term that is not ground: one of them falls between the insertion and the
+%   write-back, and the key it leaves still answers a variant of its term.
+test(an_interrupted_interning_of_a_term_with_variables) :-
+    forall(between(1, 300, Limit),
+           call_with_inference_limit(intern(abstraction(X, combination(X, Limit)), _), Limit, _)),
+    forall(between(1, 300, Limit),
+           ( Term = abstraction(Y, combination(Y, Limit)),
+             intern(Term, Id),
+             externalized(Id, Back),
+             assertion(Back =@= Term) )).
+
+%   (λx. λy. x) applied to λz. z: the β step leaves the instance λy. (λz. z)
+%   plain, and the table of instantiated/3 keeps it so, as a call from this
+%   file, which the rewrite does not reach, sees; the caller in the fixture
+%   receives it normalized, the Id of λa. λb. b.
+test(a_tabled_answer_reaches_a_caller_in_the_file_as_an_id) :-
+    binders_templates(Templates),
+    internalized(Templates, abstraction(X, abstraction(_, X)), Abstraction),
+    internalized(Templates, abstraction(Z, Z), Identity),
+    findall(Kept, binders:instantiated(Abstraction, Identity, Kept), [Kept]),
+    \+ is_id(Kept),
+    findall(Instance, binders:instance(Abstraction, Identity, Instance), [Instance]),
+    internalized(Templates, abstraction(_, abstraction(B, B)), Expected),
+    Instance == Expected.
+
+:- end_tests(binders).
 
 :- begin_tests(store, [timeout(1)]).
 

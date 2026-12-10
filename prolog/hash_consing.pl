@@ -4,6 +4,7 @@
             is_id/1,                % +Value
             externalized/2,         % +TermWithIds, -External
             internalized/3,         % +Templates, +External, -TermWithIds
+            normalized/2,           % +Term, -Normal
             declared/1,             % +Templates
             rewritten/1,            % +Templates
             rewritten/2,            % +Templates, +Options
@@ -175,6 +176,55 @@ compound of its constructor, whose arguments are represented in turn. The
 REPRESENTATION of a term is its Id when a template of its constructor
 matches it, and the term itself, with represented arguments, otherwise.
 
+OPEN AND CLOSED TERMS. A constructor that a rewritten/2 directive declares
+with the option `binders` is a VARIANT CONSTRUCTOR: its instances may hold
+variables, as terms in higher-order abstract syntax do, a Prolog variable
+standing for each bound variable (user, 2026-12-10: higher-order abstract
+syntax can be rewritten too). The option names the argument positions that
+bind a variable, `binders([lambda(binder, _)])` for `lambda(X, Body)`, whose X
+is bound in Body. A variable of a term is free unless it stands at such a
+position of an instance inside the term, or below that instance; a term
+with no free variable is CLOSED, and a ground term is closed. A closed
+instance is interned by VARIANT: the store is a trie, which keys a term with
+variables by its variant, so two closed terms that differ in the names of
+their bound variables only are one Id. An OPEN instance, one with a free
+variable, is never interned: it stays a plain term, its arguments
+represented, its closed subterms Ids. So no Id holds a free variable,
+binding a variable never changes what an Id stands for, and the store stays
+canonical. Reading an Id gives a fresh copy of its stored term, with
+variables of its own (`trie_term/2`): a clause head `lambda(X, Body)` matched
+against an Id gets X and Body fresh at each call, and a beta step is the
+unification of X with the argument, Body being the instance. An occurrence
+of a variant constructor is always undetermined (below), so a head takes an
+Id or a plain term alike; a term of a variant constructor is taken apart by
+a clause head, not by a unification in a body goal, which would meet an Id
+with a plain pattern. A binder position that holds anything but a variable
+raises a type error wherever a term is tested for being closed.
+
+THE TABLES OF A FILE WITH BINDERS. After a beta step the instance may be
+closed and still a plain term, its variables bound after it was made; a
+plain closed term and its Id are two spellings of one term. A file that
+lists a variant constructor records the `table` directives it reads after
+its rewritten/2 directive, and each call of such a tabled predicate in the
+file normalizes its arguments with normalized/2: a bound argument before
+the call, so that a table is keyed by Ids, and the answer of an argument
+that was a variable after it, so that the caller receives Ids. A call from
+another file, from the toplevel or through `call/N` is not rewritten and
+normalizes nothing; such a caller hands the predicate a term from
+internalized/3 or normalized/2. The table keeps each answer as the clause
+made it, so a clause that returns a plain closed term and another that
+returns its Id give the table two answers, which its callers in the file
+receive as the same Id twice.
+
+A VARIANT IS AN ALPHA-EQUIVALENT TERM only when each binder has a variable of
+its own: two abstractions that bind one shared variable make a term that is
+a variant of no term whose binders are distinct, and is another Id. Giving
+each binder its own variable is the caller's work. A clause head matched
+against a plain term unifies with that term itself, and binds its binder in
+place, where a head matched against an Id binds a fresh copy: a program
+copies a plain abstraction (copy_term/2) before a step that binds its
+binder.
+
 THE BOUNDARY: `externalized/2` replaces every Id by its term, recursively,
 for printing, for writing a file and for a content address.
 `internalized/3` declares the templates it is given and represents, bottom
@@ -270,7 +320,9 @@ TWO RULES FOR A FILE THAT OPTS IN. (1) An instance of a listed constructor
 whose interning is undetermined is decided when it is handed to a goal: what
 is bound of it settles whether a template matches every completion or none
 does, or the call raises an instantiation error; and every instance is
-settled, ground or its Id bound, by the end of the goal it is handed to. The
+settled, ground or its Id bound, by the end of the goal it is handed to. An
+instance of a variant constructor is decided by being closed: its Id when it
+is, its plain layer when it is open. The
 first half is a DOWNGRADE of the rule before 0.2.0, which asked only for the
 second: a term that matches no template stays as it is (user, 2026-09-26),
 and a callee could not otherwise tell whether to receive an Id or a plain
@@ -322,24 +374,24 @@ THIS MODULE REFLECTS ON SOURCE CLAUSES with `=..` while a file loads, a
 mechanical boundary; nothing here chooses behaviour at run time by
 reflection, and no closure is handed to another module.
 
-FIXME: `trie_term/2` on an integer that is no node of the store crashes the
+FIXME: `trie_term/2` on an integer that is no node of the store crashes the https://github.com/Atry/private-overlay/issues/1915
 process with a segmentation fault (measured 2026-09-14 on `trie_term(42,
 _)`); a forged `'__hash_consed_apply/2'(42)` reaches it. Only a bug makes
 such a value. Candidate fix: none in the trie API; the assertz backends of
 the benchmark raise instead, at the costs recorded there.
 
-FIXME: an Id written into a clause while the file loads
+FIXME: an Id written into a clause while the file loads https://github.com/Atry/private-overlay/issues/1915
 is a handle of this process. A file must be loaded from source, never
 `qcompile`d nor saved in a state.
 
-FIXME: a file that uses a constructor another file
+FIXME: a file that uses a constructor another file https://github.com/Atry/private-overlay/issues/1915
 interns, without listing it, passes its instances uninterned; the rewritten
 positions of the other file then fail to unify, silently. The library does
 not check it; one directive shared by `include/1` (above) avoids it.
 */
 
 :- use_module(library(error), [must_be/2]).
-:- use_module(library(lists), [reverse/2, member/2]).
+:- use_module(library(lists), [reverse/2, member/2, append/3, nth1/3]).
 
 :- initialization(stores_created).
 
@@ -378,7 +430,8 @@ store_property(bytes(Bytes)) :-
 
 %!  intern(?Term, ?Id)
 %
-%   Id is the Id of the ground term Term.
+%   Id is the Id of the closed term Term (OPEN AND CLOSED TERMS, above); a
+%   ground term is closed.
 
 intern(Term, Id) :-
     nonvar(Id),
@@ -404,7 +457,7 @@ upserted(Term, Id) :-
     !,
     stored_id(Term, Handle, Id).
 upserted(Term, Id) :-
-    (   ground(Term)
+    (   term_closed(Term)
     ->  true
     ;   throw(error(instantiation_error, context(hash_consing:intern/2, Term-Id)))
     ),
@@ -412,7 +465,7 @@ upserted(Term, Id) :-
     templates_known(Name, Arity, hash_consing:intern/2, Templates, Kind),
     (   Kind == root_only
     ->  true
-    ;   first_template_recorded(Templates, Term, Structure)
+    ;   recorded_structure(Templates, Term, Structure)
     ),
     process_stores(Trie, _),
     (   trie_lookup(Trie, Term, Found),
@@ -423,7 +476,7 @@ upserted(Term, Id) :-
     id_built(Name, Arity, Kind, Structure, Handle, Id).
 
 %   stored_id(+Term, +Handle, ?Id): the Id of a term found in the store
-%   with its handle written back. A stored term is ground and was declared,
+%   with its handle written back. A stored term is closed and was declared,
 %   and the first template that matched it when it was inserted still does,
 %   so only the shape is computed again.
 
@@ -433,8 +486,22 @@ stored_id(Term, Handle, Id) :-
     (   Kind == root_only
     ->  known_id_name(Name, Arity, IdName),
         compound_name_arguments(Id, IdName, [Handle])
-    ;   first_template_recorded(Templates, Term, Structure),
+    ;   recorded_structure(Templates, Term, Structure),
         id_built(Name, Arity, Kind, Structure, Handle, Id)
+    ).
+
+%   recorded_structure(+Templates, +Term, -Structure): what the first
+%   template that matches the closed Term records; fails when none does. A
+%   term that is not ground is read on a copy whose variables are numbered,
+%   so that a template reads a variable as the one root '$VAR'/1, and the
+%   structure, like the Id, is the same for every variant of Term.
+
+recorded_structure(Templates, Term, Structure) :-
+    (   ground(Term)
+    ->  first_template_recorded(Templates, Term, Structure)
+    ;   copy_term(Term, Numbered),
+        numbervars(Numbered, 0, _),
+        first_template_recorded(Templates, Numbered, Structure)
     ).
 
 %   handle_inserted(+Trie, +Term, -Handle): Term looked up again and, when it
@@ -609,9 +676,23 @@ inserted(Trie, Term, Handle) :-
 
 settled_handle(Trie, Term, pending, Handle) :-
     !,
-    '$trie_gen_node'(Trie, Term, Handle),
+    pending_node(Trie, Term, Handle),
     trie_update(Trie, Term, Handle).
 settled_handle(_, _, Handle, Handle).
+
+%   pending_node(+Trie, +Term, -Handle): the node of the key Term. The
+%   generator unifies its pattern with the keys, so a closed term that is
+%   not ground is looked for by a copy, and only a key that is a variant of
+%   Term is taken.
+
+pending_node(Trie, Term, Handle) :-
+    (   ground(Term)
+    ->  '$trie_gen_node'(Trie, Term, Handle)
+    ;   copy_term(Term, Key),
+        '$trie_gen_node'(Trie, Key, Handle),
+        Key =@= Term
+    ->  true
+    ).
 
 %!  represented(?Layer, ?Representation)
 %
@@ -619,15 +700,18 @@ settled_handle(_, _, Handle, Handle).
 %   arguments: its Id when a template of the constructor matches it, Layer
 %   itself otherwise.
 %
-%   Given an Id of the constructor, Layer is its stored term, or, when the
-%   handle is unbound, Layer is interned into it and must be ground. Given
-%   a plain term of the constructor, it is Layer, and no template may match
-%   any completion of it: it is then not the representation of a term that
-%   must be interned. Given nothing, Layer is represented as far as what is
-%   bound of it decides: its Id when it is ground and a template matches it,
-%   an Id pattern whose handle is unbound when every completion must be
-%   interned, Layer itself when none may be, and an instantiation error when
-%   what is bound does not decide. Any other value fails.
+%   Given an Id of the constructor, Layer is its stored term, a fresh copy
+%   of it when it is not ground, or, when the handle is unbound, Layer is
+%   interned into it and must be closed. Given a plain term of the
+%   constructor, it is Layer, and no template may match any completion of
+%   it: it is then not the representation of a term that must be interned;
+%   a plain term of a variant constructor is taken as it is, open or not
+%   (OPEN AND CLOSED TERMS, above). Given nothing, Layer is represented as
+%   far as what is bound of it decides: its Id when it is closed and a
+%   template matches it, Layer itself when it is an open term of a variant
+%   constructor, an Id pattern whose handle is unbound when every completion
+%   must be interned, Layer itself when none may be, and an instantiation
+%   error when what is bound does not decide. Any other value fails.
 
 represented(Layer, Representation) :-
     (   var(Layer)
@@ -644,20 +728,31 @@ represented(Layer, Representation) :-
     ->  (   nonvar(Handle)
         ->  trie_term(Handle, Stored),
             Layer = Stored
-        ;   ground(Layer)
+        ;   term_closed(Layer)
         ->  upserted(Layer, Representation)
         ;   throw(error(instantiation_error, context(hash_consing:represented/2, Layer)))
         )
     ;   functor(Representation, Name, Arity)
     ->  Layer = Representation,
-        value_classified(Templates, Layer, Class, _),
-        Class == must_not_intern
+        (   variant_constructor(Name, Arity, _)
+        ->  true
+        ;   value_classified(Templates, Layer, Class, _),
+            Class == must_not_intern
+        )
     ).
 
 representation_made(_, _, _, _, Layer, Representation) :-
     ground(Layer),
     !,
     (   upserted(Layer, Id)
+    ->  Representation = Id
+    ;   Representation = Layer
+    ).
+representation_made(_, _, Name, Arity, Layer, Representation) :-
+    variant_constructor(Name, Arity, _),
+    !,
+    (   term_closed(Layer),
+        upserted(Layer, Id)
     ->  Representation = Id
     ;   Representation = Layer
     ).
@@ -764,6 +859,99 @@ id_name_made(Name, Arity, IdName) :-
         assertz(known_id_name(Name, Arity, Made)),
         IdName = Made
     ).
+
+%   ---- open and closed terms ----
+
+%   variant_constructor(Name, Arity, BinderPositions): the constructor was
+%   declared by a rewritten/2 directive with the option `binders`, and the
+%   argument positions BinderPositions of its instances bind a variable. A
+%   constructor has one such fact or none, for the whole process, as it has
+%   one list of templates.
+
+:- dynamic variant_constructor/3.
+
+%!  term_closed(+Term)
+%
+%   Term has no free variable: each of its variables stands at a binder
+%   position of an instance inside it, or below that instance. A ground term
+%   is closed; an Id is closed.
+
+term_closed(Term) :-
+    (   ground(Term)
+    ->  true
+    ;   free_variables(Term, [], [], Free),
+        Free == []
+    ).
+
+%   free_variables(+Term, +Bound, +Free0, -Free): Free0 with each variable of
+%   Term that is neither in Bound nor bound by a binder inside Term, each
+%   variable once.
+
+free_variables(Term, Bound, Free0, Free) :-
+    var(Term),
+    !,
+    (   (   variable_member(Term, Bound)
+        ;   variable_member(Term, Free0)
+        )
+    ->  Free = Free0
+    ;   Free = [Term | Free0]
+    ).
+free_variables(Term, _, Free, Free) :-
+    id_parts(Term, _, _, _),
+    !.
+free_variables(Term, Bound, Free0, Free) :-
+    compound(Term),
+    !,
+    compound_name_arity(Term, Name, Arity),
+    term_binders(Term, Name, Arity, Positions, Binders),
+    append(Binders, Bound, InnerBound),
+    arguments_free_variables(1, Arity, Term, Positions, InnerBound, Free0, Free).
+free_variables(_, _, Free, Free).
+
+arguments_free_variables(Position, Arity, _, _, _, Free, Free) :-
+    Position > Arity,
+    !.
+arguments_free_variables(Position, Arity, Term, Positions, Bound, Free0, Free) :-
+    (   memberchk(Position, Positions)
+    ->  Free1 = Free0
+    ;   arg(Position, Term, Argument),
+        free_variables(Argument, Bound, Free0, Free1)
+    ),
+    Next is Position + 1,
+    arguments_free_variables(Next, Arity, Term, Positions, Bound, Free1, Free).
+
+%   term_binders(+Term, +Name, +Arity, -Positions, -Binders): the binder
+%   positions of Term's constructor and the variables that stand there; none
+%   for a constructor that is not a variant constructor. A binder position
+%   that holds anything but a variable raises: the term is not one this
+%   library can tell open from closed.
+
+term_binders(Term, Name, Arity, Positions, Binders) :-
+    (   variant_constructor(Name, Arity, Positions)
+    ->  positions_binders(Positions, Term, Binders)
+    ;   Positions = [],
+        Binders = []
+    ).
+
+positions_binders([], _, []).
+positions_binders([Position | Positions], Term, [Binder | Binders]) :-
+    arg(Position, Term, Binder),
+    (   var(Binder)
+    ->  true
+    ;   throw(error(type_error(variable, Binder), context(hash_consing:term_binders/5, Term)))
+    ),
+    positions_binders(Positions, Term, Binders).
+
+%   variables_added(+Variables, +Known, -All): Known with each of Variables
+%   that it does not hold yet.
+
+variables_added([], Known, Known).
+variables_added([Variable | Variables], Known, All) :-
+    (   variable_member(Variable, Known)
+    ->  Known1 = Known
+    ;   Known1 = [Variable | Known]
+    ),
+    variables_added(Variables, Known1, All).
 
 %   ---- the templates of a constructor ----
 
@@ -1239,60 +1427,93 @@ arguments_externalized([Argument | Arguments], [External | Externals]) :-
 %!  internalized(+Templates, +External, -TermWithIds)
 %
 %   The templates declared as declared/1 declares them, then every instance of
-%   their constructors represented, bottom up: its Id when a template matches
-%   it, the plain term otherwise; an Id is kept as it is.
+%   their constructors represented, bottom up: its Id when it is closed and a
+%   template matches it, the plain term otherwise; an Id is kept as it is.
 
 internalized(Templates, External, TermWithIds) :-
     templates_declared(Templates, hash_consing:internalized/3, Constructors),
-    term_internalized(External, Constructors, TermWithIds).
+    term_represented(External, listed(Constructors), TermWithIds, _).
 
-term_internalized(Term, _, Internal) :-
+%!  normalized(+Term, -Normal)
+%
+%   Every instance of a declared constructor in Term represented, bottom up,
+%   as internalized/3 represents the instances of its constructors; an Id
+%   is kept as it is, and a variable stays the same variable. A plain term
+%   of a variant constructor that became closed, because a variable of it
+%   was bound, gets its Id here (THE TABLES OF A FILE WITH BINDERS, above).
+
+normalized(Term, Normal) :-
+    term_represented(Term, declared, Normal, _).
+
+%   term_represented(+Term, +Scope, -Represented, -Free): Represented as
+%   above, Scope `listed(Constructors)` for internalized/3 and `declared` for
+%   normalized/2; Free the free variables of Term, each once, which are
+%   computed on the way up so that each instance is tested for being closed
+%   without walking it again.
+
+term_represented(Term, _, Term, [Term]) :-
     var(Term),
-    !,
-    Internal = Term.
-term_internalized(Term, _, Internal) :-
+    !.
+term_represented(Term, _, Term, []) :-
     id_parts(Term, _, _, _),
-    !,
-    Internal = Term.
-term_internalized(Term, Indicators, Internal) :-
+    !.
+term_represented(Term, Scope, Represented, Free) :-
     compound(Term),
     !,
     compound_name_arguments(Term, Name, Arguments),
-    arguments_internalized(Arguments, Indicators, InternalArguments),
-    compound_name_arguments(Rebuilt, Name, InternalArguments),
     compound_name_arity(Term, Name, Arity),
-    instance_internalized(Name/Arity, Indicators, Rebuilt, Internal).
-term_internalized(Term, Indicators, Internal) :-
+    term_binders(Term, Name, Arity, _, Binders),
+    arguments_represented(Arguments, Scope, RepresentedArguments, [], ArgumentsFree),
+    variables_without(ArgumentsFree, Binders, Free),
+    compound_name_arguments(Layer, Name, RepresentedArguments),
+    instance_represented(Name/Arity, Scope, Layer, Free, Represented).
+term_represented(Term, Scope, Represented, []) :-
     atom(Term),
     !,
-    instance_internalized(Term/0, Indicators, Term, Internal).
-term_internalized(Term, _, Term).
+    instance_represented(Term/0, Scope, Term, [], Represented).
+term_represented(Term, _, Term, []).
 
-arguments_internalized([], _, []).
-arguments_internalized([Argument | Arguments], Indicators, [Internal | Internals]) :-
-    term_internalized(Argument, Indicators, Internal),
-    arguments_internalized(Arguments, Indicators, Internals).
+arguments_represented([], _, [], Free, Free).
+arguments_represented([Argument | Arguments], Scope, [Represented | Representeds], Free0, Free) :-
+    term_represented(Argument, Scope, Represented, ArgumentFree),
+    variables_added(ArgumentFree, Free0, Free1),
+    arguments_represented(Arguments, Scope, Representeds, Free1, Free).
 
-%   An instance whose templates were given is represented; one that is not
-%   ground stays plain when no completion of it can match, and raises
-%   otherwise, as intern/2 does on a term that is not ground.
+%   instance_represented(+Name/Arity, +Scope, +Layer, +Free, -Represented): an
+%   instance of a constructor in Scope is represented: its Id when it is
+%   closed and a template matches it, the plain layer when it is closed and
+%   none does, and when it is open the plain layer for a variant
+%   constructor, the plain layer when no completion of it can match, and an
+%   instantiation error otherwise, as intern/2 raises on a term that is not
+%   closed.
 
-instance_internalized(Name/Arity, Constructors, Layer, Internal) :-
-    (   memberchk(Name/Arity, Constructors)
-    ->  (   ground(Layer)
+instance_represented(Name/Arity, Scope, Layer, Free, Represented) :-
+    (   scope_lists(Scope, Name, Arity)
+    ->  (   Free == []
         ->  (   upserted(Layer, Id)
-            ->  Internal = Id
-            ;   Internal = Layer
+            ->  Represented = Id
+            ;   Represented = Layer
             )
+        ;   variant_constructor(Name, Arity, _)
+        ->  Represented = Layer
         ;   constructor_templates(Name, Arity, Templates, _),
             value_classified(Templates, Layer, Class, _),
             (   Class == must_not_intern
-            ->  Internal = Layer
-            ;   throw(error(instantiation_error, context(hash_consing:internalized/3, Layer)))
+            ->  Represented = Layer
+            ;   scope_context(Scope, Context),
+                throw(error(instantiation_error, context(Context, Layer)))
             )
         )
-    ;   Internal = Layer
+    ;   Represented = Layer
     ).
+
+scope_lists(listed(Constructors), Name, Arity) :-
+    memberchk(Name/Arity, Constructors).
+scope_lists(declared, Name, Arity) :-
+    constructor_templates(Name, Arity, _, _).
+
+scope_context(listed(_), hash_consing:internalized/3).
+scope_context(declared, hash_consing:normalized/2).
 
 %   ---- the directive ----
 
@@ -1303,7 +1524,17 @@ instance_internalized(Name/Arity, Constructors, Layer, Internal) :-
 
 %!  rewritten(+Templates, +Options)
 %
-%   rewritten/1 with Options, of which there is one:
+%   rewritten/1 with Options, of which there are two:
+%
+%     - binders(Skeletons)
+%       Every constructor of Templates becomes a variant constructor for
+%       the process (OPEN AND CLOSED TERMS, above). Each skeleton is
+%       `Name(A1, ..., An)`, a constructor of Templates, with the atom
+%       `binder` at the argument positions that bind a variable and `_`
+%       elsewhere; a constructor without a skeleton binds none. No template
+%       may hold a nested template at a binder position. Another directive
+%       that lists one of these constructors must give the same option, and
+%       a constructor declared before without it cannot become one.
 %
 %     - layer_arguments(Skeletons)
 %       Each skeleton is a head or goal, `Name(A1, ..., An)`, with the atom
@@ -1317,6 +1548,7 @@ instance_internalized(Name/Arity, Constructors, Layer, Internal) :-
 
 :- dynamic registered_constructor/3.     % registered_constructor(SourceFile, Name, Arity)
 :- dynamic registered_layer_positions/4. % registered_layer_positions(SourceFile, Name, Arity, Positions)
+:- dynamic registered_tabled/3.          % registered_tabled(SourceFile, Name, Arity)
 
 rewritten(Templates) :-
     rewritten_with_options(Templates, [], hash_consing:rewritten/1).
@@ -1327,23 +1559,129 @@ rewritten(Templates, Options) :-
 rewritten_with_options(Templates, Options, Context) :-
     must_be(list, Templates),
     must_be(list, Options),
-    options_checked(Options, Context, Layered),
+    options_checked(Options, Context, Layered, Binders),
     (   prolog_load_context(source, File)
     ->  true
     ;   throw(error(context_error(nodirective, Context), _))
     ),
+    templates_parsed(Templates, Context, Parsed),
+    parsed_constructors(Parsed, [], Reversed),
+    reverse(Reversed, Listed),
+    with_mutex(hash_consing_templates, variants_checked(Binders, Listed, Parsed, Context, Variants)),
     templates_declared(Templates, Context, Constructors),
+    with_mutex(hash_consing_templates, variants_registered(Variants)),
     constructors_registered(Constructors, File),
     layered_registered(Layered, File, Context).
 
-options_checked([], _, []).
-options_checked([Option | Options], Context, Layered) :-
+%   options_checked(+Options, +Context, -Layered, -Binders): the layer
+%   positions of the option `layer_arguments`, and `binders(Skeletons)` read
+%   as `binders(Name/Arity-Positions list)`, or `none` without that option.
+
+options_checked([], _, [], none).
+options_checked([Option | Options], Context, Layered, Binders) :-
     (   Option = layer_arguments(Skeletons),
         is_list(Skeletons)
     ->  skeletons_read(Skeletons, Context, Layered, Rest),
-        options_checked(Options, Context, Rest)
+        options_checked(Options, Context, Rest, Binders)
+    ;   Option = binders(Skeletons),
+        is_list(Skeletons)
+    ->  binder_skeletons_read(Skeletons, Context, Read),
+        options_checked(Options, Context, Layered, Others),
+        (   Others == none
+        ->  Binders = binders(Read)
+        ;   throw(error(domain_error(rewritten_option, Option), context(Context, _)))
+        )
     ;   throw(error(domain_error(rewritten_option, Option), context(Context, _)))
     ).
+
+%   binder_skeletons_read(+Skeletons, +Context, -Read): each skeleton read as
+%   `Name/Arity-Positions`, the positions of the atom `binder`, at least one;
+%   any other argument must be a variable.
+
+binder_skeletons_read([], _, []).
+binder_skeletons_read([Skeleton | Skeletons], Context, [Name/Arity-Positions | Read]) :-
+    (   compound(Skeleton),
+        compound_name_arguments(Skeleton, Name, Arguments),
+        binder_markers(Arguments, 1, Positions),
+        Positions \== []
+    ->  length(Arguments, Arity)
+    ;   throw(error(domain_error(binder_skeleton, Skeleton), context(Context, _)))
+    ),
+    binder_skeletons_read(Skeletons, Context, Read).
+
+binder_markers([], _, []).
+binder_markers([Argument | Arguments], Position, Positions) :-
+    Next is Position + 1,
+    (   Argument == binder
+    ->  Positions = [Position | Rest]
+    ;   var(Argument)
+    ->  Positions = Rest
+    ),
+    binder_markers(Arguments, Next, Rest).
+
+%   variants_checked(+Binders, +Listed, +Parsed, +Context, -Variants): the
+%   constructors a directive lists, checked against the variant
+%   constructors of the process, under the mutex `hash_consing_templates`;
+%   Variants the `Name/Arity-Positions` to register. Without the option no
+%   listed constructor may be a variant constructor. With it, every
+%   skeleton names a listed constructor, a listed constructor that is a
+%   variant constructor already has the same positions, one that is not may
+%   not have been declared before, and no template of it holds a nested
+%   template at a binder position.
+
+variants_checked(none, Listed, _, Context, []) :-
+    forall(member(Name/Arity, Listed),
+           (   variant_constructor(Name, Arity, _)
+           ->  throw(error(permission_error(reconfigure, variant_constructor, Name/Arity),
+                           context(Context, binders(none))))
+           ;   true
+           )).
+variants_checked(binders(Read), Listed, Parsed, Context, Variants) :-
+    forall(member(Constructor-_, Read),
+           (   memberchk(Constructor, Listed)
+           ->  true
+           ;   throw(error(domain_error(binder_constructor, Constructor), context(Context, _)))
+           )),
+    listed_variants(Listed, Read, Parsed, Context, Variants).
+
+listed_variants([], _, _, _, []).
+listed_variants([Name/Arity | Listed], Read, Parsed, Context, [Name/Arity-Positions | Variants]) :-
+    (   memberchk(Name/Arity-Positions, Read)
+    ->  true
+    ;   Positions = []
+    ),
+    (   variant_constructor(Name, Arity, Known)
+    ->  (   Known == Positions
+        ->  true
+        ;   throw(error(permission_error(reconfigure, variant_constructor, Name/Arity),
+                        context(Context, binders(Known)-binders(Positions))))
+        )
+    ;   constructor_templates(Name, Arity, _, _)
+    ->  throw(error(permission_error(reconfigure, variant_constructor, Name/Arity),
+                    context(Context, binders(none)-binders(Positions))))
+    ;   true
+    ),
+    forall(member(_-template(Name/Arity, Arguments), Parsed),
+           binder_positions_unrecorded(Positions, Arguments, Name/Arity, Context)),
+    listed_variants(Listed, Read, Parsed, Context, Variants).
+
+binder_positions_unrecorded([], _, _, _).
+binder_positions_unrecorded([Position | Positions], Arguments, Constructor, Context) :-
+    nth1(Position, Arguments, Argument),
+    (   Argument = template(_, _)
+    ->  throw(error(domain_error(binder_position_without_template, Constructor),
+                    context(Context, Position)))
+    ;   true
+    ),
+    binder_positions_unrecorded(Positions, Arguments, Constructor, Context).
+
+variants_registered([]).
+variants_registered([Name/Arity-Positions | Variants]) :-
+    (   variant_constructor(Name, Arity, _)
+    ->  true
+    ;   assertz(variant_constructor(Name, Arity, Positions))
+    ),
+    variants_registered(Variants).
 
 %   skeletons_read(+Skeletons, +Context, -Layered, ?Rest): each skeleton
 %   read as `layered(Name, Arity, Positions)`, its layer positions, in front
@@ -1415,9 +1753,11 @@ source_rewritten(end_of_file, _) :-
     prolog_load_context(file, File),
     retractall(registered_constructor(File, _, _)),
     retractall(registered_layer_positions(File, _, _, _)),
+    retractall(registered_tabled(File, _, _)),
     fail.
-source_rewritten((:- _), _) :-
+source_rewritten((:- Directive), _) :-
     !,
+    tables_registered(Directive),
     fail.
 source_rewritten((?- _), _) :-
     !,
@@ -1429,6 +1769,55 @@ source_rewritten(Source, Rewritten) :-
     clause_rewritten(Source, File, Candidate),
     Candidate \=@= Source,
     Rewritten = Candidate.
+
+%   tables_registered(+Directive): a `table` directive of a file that opted
+%   in, read after its rewritten/1 directive, records its predicates, whose
+%   calls normalize their arguments (THE TABLES OF A FILE WITH BINDERS,
+%   above); any other directive records nothing. The directive itself is
+%   left to SWI-Prolog.
+
+tables_registered(Directive) :-
+    (   nonvar(Directive),
+        Directive = table(Specifications),
+        prolog_load_context(source, File),
+        registered_constructor(File, _, _)
+    ->  specifications_registered(Specifications, File)
+    ;   true
+    ).
+
+specifications_registered(Specification, _) :-
+    var(Specification),
+    !.
+specifications_registered((Left, Right), File) :-
+    !,
+    specifications_registered(Left, File),
+    specifications_registered(Right, File).
+specifications_registered(Specification as _, File) :-
+    !,
+    specifications_registered(Specification, File).
+specifications_registered(_:Specification, File) :-
+    !,
+    specifications_registered(Specification, File).
+specifications_registered(Name/Arity, File) :-
+    !,
+    table_registered(File, Name, Arity).
+specifications_registered(Name//Arity, File) :-
+    !,
+    integer(Arity),
+    PredicateArity is Arity + 2,
+    table_registered(File, Name, PredicateArity).
+specifications_registered(Head, File) :-
+    callable(Head),
+    !,
+    functor(Head, Name, Arity),
+    table_registered(File, Name, Arity).
+specifications_registered(_, _).
+
+table_registered(File, Name, Arity) :-
+    (   registered_tabled(File, Name, Arity)
+    ->  true
+    ;   assertz(registered_tabled(File, Name, Arity))
+    ).
 
 clause_rewritten((Head --> Body), File, (Head --> Body)) :-
     !,
@@ -1552,12 +1941,24 @@ abstracted(Term, _, Term, Reversed, Reversed).
 occurrence_abstracted(Name, Arity, Source, Layer, File, Representation, Reversed0, Reversed) :-
     (   registered_constructor(File, Name, Arity)
     ->  constructor_templates(Name, Arity, Templates, Kind),
-        value_classified(Templates, Source, Class, Structure),
+        value_classified(Templates, Source, TemplateClass, Structure),
+        variant_class(TemplateClass, Name, Arity, Class),
         occurrence_represented(Class, Name, Arity, Kind, Structure, Layer, Representation,
                                Reversed0, Reversed)
     ;   Representation = Layer,
         Reversed = Reversed0
     ).
+
+%   variant_class(+TemplateClass, +Name, +Arity, -Class): an occurrence of a
+%   variant constructor that a template takes is undetermined whatever its
+%   pattern: an instance of it is an Id when it is closed and a plain term
+%   when it is open, or when it was open when it was made, so a head must
+%   take either (OPEN AND CLOSED TERMS, above).
+
+variant_class(must_intern, Name, Arity, undetermined) :-
+    variant_constructor(Name, Arity, _),
+    !.
+variant_class(Class, _, _, Class).
 
 occurrence_represented(must_intern, Name, Arity, Kind, Structure, Layer, Id,
                        Reversed, [occurrence(id, Layer, Id, Handle) | Reversed]) :-
@@ -1721,12 +2122,15 @@ occurrences_given([Occurrence | Occurrences], (Condition, Conditions)) :-
 %   An Id pattern is given when its handle is bound; an undetermined
 %   occurrence when its variable is bound and not to an Id pattern of its
 %   constructor whose handle is unbound. The Ids of a constructor whose
-%   interning can be undetermined always have a shape.
+%   interning can be undetermined have a shape, except those of a variant
+%   constructor whose one template records nothing.
 
 occurrence_given(occurrence(id, _, _, Handle), nonvar(Handle)).
 occurrence_given(occurrence(undetermined(IdName), _, Variable, _),
                  (nonvar(Variable), (Variable = Id -> nonvar(Handle) ; true))) :-
-    compound_name_arguments(Id, IdName, [_, Handle]).
+    id_constructor(IdName, Name, Arity),
+    constructor_templates(Name, Arity, _, Kind),
+    id_built(Name, Arity, Kind, unknown, Handle, Id).
 
 %!  occurrences_goal(+Occurrences, +Step, -Goal)
 %
@@ -1740,7 +2144,11 @@ occurrences_goal([Occurrence | Occurrences], Step, (Goal, Goals)) :-
     occurrence_goal(Step, Occurrence, Goal),
     occurrences_goal(Occurrences, Step, Goals).
 
-%   The steps: `related` relates an occurrence to its layer; `related_if_given`
+%   The steps: `related` relates an occurrence to its layer; `inserted` does
+%   so for an occurrence whose handle is still unbound and whose layer is
+%   ground, through upserted/2, which skips the Id test intern/2 makes first
+%   (six inferences of the 37 an insert of a bound Id pattern took,
+%   2026-10-01); `related_if_given`
 %   does so when it is given; `represented_if_ground` represents it when it is
 %   not given and its layer is ground; `settled_unless_given` represents it at
 %   the end of a head, where it must be settled; `represented_before_call`
@@ -1749,6 +2157,10 @@ occurrences_goal([Occurrence | Occurrences], Step, (Goal, Goals)) :-
 
 occurrence_goal(related, occurrence(id, Layer, Id, _),
                 hash_consing:intern(Layer, Id)).
+occurrence_goal(inserted, occurrence(id, Layer, Id, _),
+                hash_consing:upserted(Layer, Id)).
+occurrence_goal(inserted, occurrence(undetermined(_), Layer, Variable, _),
+                hash_consing:represented(Layer, Variable)).
 occurrence_goal(related, occurrence(undetermined(_), Layer, Variable, _),
                 hash_consing:represented(Layer, Variable)).
 occurrence_goal(related_if_given, occurrence(id, Layer, Id, Handle),
@@ -1758,19 +2170,19 @@ occurrence_goal(related_if_given, Occurrence,
     Occurrence = occurrence(undetermined(_), Layer, Variable, _),
     occurrence_given(Occurrence, Given).
 occurrence_goal(represented_if_ground, occurrence(id, Layer, Id, Handle),
-                ((var(Handle), ground(Layer)) -> hash_consing:intern(Layer, Id) ; true)).
+                ((var(Handle), ground(Layer)) -> hash_consing:upserted(Layer, Id) ; true)).
 occurrence_goal(represented_if_ground, Occurrence,
                 ((\+ Given, ground(Layer)) -> hash_consing:represented(Layer, Variable) ; true)) :-
     Occurrence = occurrence(undetermined(_), Layer, Variable, _),
     occurrence_given(Occurrence, Given).
 occurrence_goal(settled_unless_given, occurrence(id, Layer, Id, Handle),
-                (var(Handle) -> hash_consing:intern(Layer, Id) ; true)).
+                (var(Handle) -> hash_consing:upserted(Layer, Id) ; true)).
 occurrence_goal(settled_unless_given, Occurrence,
                 (Given -> true ; hash_consing:represented_settled(Layer, Variable))) :-
     Occurrence = occurrence(undetermined(_), Layer, Variable, _),
     occurrence_given(Occurrence, Given).
 occurrence_goal(represented_before_call, occurrence(id, Layer, Id, _),
-                (ground(Layer) -> hash_consing:intern(Layer, Id) ; true)).
+                (ground(Layer) -> hash_consing:upserted(Layer, Id) ; true)).
 occurrence_goal(represented_before_call, occurrence(undetermined(_), Layer, Variable, _),
                 hash_consing:represented(Layer, Variable)).
 
@@ -1884,11 +2296,54 @@ context_file(rewriting(File, _), File).
 %   intern/2, which raises as it would have.
 
 goal_rewritten(Goal0, LayerPositions, rewriting(File, Singletons), Goal) :-
-    arguments_of_abstracted(Goal0, LayerPositions, File, Called, BottomUp),
+    arguments_of_abstracted(Goal0, LayerPositions, File, Abstracted, BottomUp),
+    tabled_call_normalized(Abstracted, File, Called),
     occurrences_partitioned(BottomUp, Singletons, Read, Unread),
     goal_scheduled(Read, Called, Scheduled),
     unread_checks(Unread, Checks),
     conjoined([Scheduled | Checks], Goal).
+
+%   tabled_call_normalized(+Abstracted, +File, -Called): a call of a
+%   predicate whose `table` directive File recorded, in a file that lists a
+%   variant constructor, has its arguments normalized before the call and
+%   its answers after it (THE TABLES OF A FILE WITH BINDERS, above); any
+%   other call is Abstracted itself.
+
+tabled_call_normalized(Abstracted, File, Called) :-
+    (   compound(Abstracted),
+        compound_name_arguments(Abstracted, Name, Arguments),
+        length(Arguments, Arity),
+        registered_tabled(File, Name, Arity),
+        registered_constructor(File, ConstructorName, ConstructorArity),
+        variant_constructor(ConstructorName, ConstructorArity, _)
+    ->  arguments_passed(Arguments, Passeds, Before, After),
+        compound_name_arguments(Passing, Name, Passeds),
+        conjoined([Before, Passing, After], Called)
+    ;   Called = Abstracted
+    ).
+
+arguments_passed([], [], true, true).
+arguments_passed([Argument | Arguments], [Passed | Passeds], Before, After) :-
+    arguments_passed(Arguments, Passeds, BeforeRest, AfterRest),
+    conjoined([hash_consing:tabled_argument_passed(Argument, Passed, Returned), BeforeRest], Before),
+    conjoined([hash_consing:tabled_argument_returned(Returned), AfterRest], After).
+
+%   tabled_argument_passed(+Argument, -Passed, -Returned): before a tabled
+%   call, an argument that is bound is passed normalized; one that is a
+%   variable is passed as a fresh variable, and Returned remembers it, so
+%   that tabled_argument_returned/1 binds it to the answer normalized.
+
+tabled_argument_passed(Argument, Passed, Returned) :-
+    (   var(Argument)
+    ->  Returned = returned(Argument, Passed)
+    ;   normalized(Argument, Passed),
+        Returned = passed
+    ).
+
+tabled_argument_returned(passed).
+tabled_argument_returned(returned(Argument, Passed)) :-
+    normalized(Passed, Normal),
+    Argument = Normal.
 
 occurrences_partitioned([], _, [], []).
 occurrences_partitioned([Occurrence | Occurrences], Singletons, Read, Unread) :-
@@ -1919,7 +2374,7 @@ goal_scheduled([], Called, Called) :-
 goal_scheduled(BottomUp, Called, (ground(Variables) -> Fast ; General)) :-
     reverse(BottomUp, TopDown),
     terms_variables(BottomUp, Variables),
-    occurrences_goal(BottomUp, related, Inserts),
+    occurrences_goal(BottomUp, inserted, Inserts),
     occurrences_goal(BottomUp, represented_before_call, Settled),
     occurrences_goal(TopDown, related, Finished),
     conjoined([Inserts, Called], Fast),

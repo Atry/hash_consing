@@ -12,20 +12,20 @@ kind('__hash_consed_app/2'('abs/1', A), redex) :-
         ),
         (   var(B),
             ground(abs(D))
-        ->  hash_consing:intern(abs(D), '__hash_consed_abs/1'(B))
+        ->  hash_consing:upserted(abs(D), '__hash_consed_abs/1'(B))
         ;   true
         ),
         (   var(A),
             ground(app('__hash_consed_abs/1'(B), C))
-        ->  hash_consing:intern(app('__hash_consed_abs/1'(B), C), '__hash_consed_app/2'('abs/1', A))
+        ->  hash_consing:upserted(app('__hash_consed_abs/1'(B), C), '__hash_consed_app/2'('abs/1', A))
         ;   true
         ),
         (   var(B)
-        ->  hash_consing:intern(abs(D), '__hash_consed_abs/1'(B))
+        ->  hash_consing:upserted(abs(D), '__hash_consed_abs/1'(B))
         ;   true
         ),
         (   var(A)
-        ->  hash_consing:intern(app('__hash_consed_abs/1'(B), C), '__hash_consed_app/2'('abs/1', A))
+        ->  hash_consing:upserted(app('__hash_consed_abs/1'(B), C), '__hash_consed_app/2'('abs/1', A))
         ;   true
         )
     ).
@@ -47,29 +47,29 @@ kind('__hash_consed_app/2'('app/2(abs/1)', A), redex_under_an_application) :-
         ),
         (   var(D),
             ground(abs(F))
-        ->  hash_consing:intern(abs(F), '__hash_consed_abs/1'(D))
+        ->  hash_consing:upserted(abs(F), '__hash_consed_abs/1'(D))
         ;   true
         ),
         (   var(B),
             ground(app('__hash_consed_abs/1'(D), E))
-        ->  hash_consing:intern(app('__hash_consed_abs/1'(D), E), '__hash_consed_app/2'('abs/1', B))
+        ->  hash_consing:upserted(app('__hash_consed_abs/1'(D), E), '__hash_consed_app/2'('abs/1', B))
         ;   true
         ),
         (   var(A),
             ground(app('__hash_consed_app/2'('abs/1', B), C))
-        ->  hash_consing:intern(app('__hash_consed_app/2'('abs/1', B), C), '__hash_consed_app/2'('app/2(abs/1)', A))
+        ->  hash_consing:upserted(app('__hash_consed_app/2'('abs/1', B), C), '__hash_consed_app/2'('app/2(abs/1)', A))
         ;   true
         ),
         (   var(D)
-        ->  hash_consing:intern(abs(F), '__hash_consed_abs/1'(D))
+        ->  hash_consing:upserted(abs(F), '__hash_consed_abs/1'(D))
         ;   true
         ),
         (   var(B)
-        ->  hash_consing:intern(app('__hash_consed_abs/1'(D), E), '__hash_consed_app/2'('abs/1', B))
+        ->  hash_consing:upserted(app('__hash_consed_abs/1'(D), E), '__hash_consed_app/2'('abs/1', B))
         ;   true
         ),
         (   var(A)
-        ->  hash_consing:intern(app('__hash_consed_app/2'('abs/1', B), C), '__hash_consed_app/2'('app/2(abs/1)', A))
+        ->  hash_consing:upserted(app('__hash_consed_app/2'('abs/1', B), C), '__hash_consed_app/2'('app/2(abs/1)', A))
         ;   true
         )
     ).
@@ -90,29 +90,29 @@ kind('__hash_consed_app/2'('ref/1', A), stuck) :-
         ),
         (   var(B),
             ground(ref(E))
-        ->  hash_consing:intern(ref(E), '__hash_consed_ref/1'(B))
+        ->  hash_consing:upserted(ref(E), '__hash_consed_ref/1'(B))
         ;   true
         ),
         (   var(C),
             ground(ref(D))
-        ->  hash_consing:intern(ref(D), '__hash_consed_ref/1'(C))
+        ->  hash_consing:upserted(ref(D), '__hash_consed_ref/1'(C))
         ;   true
         ),
         (   var(A),
             ground(app('__hash_consed_ref/1'(B), '__hash_consed_ref/1'(C)))
-        ->  hash_consing:intern(app('__hash_consed_ref/1'(B), '__hash_consed_ref/1'(C)), '__hash_consed_app/2'('ref/1', A))
+        ->  hash_consing:upserted(app('__hash_consed_ref/1'(B), '__hash_consed_ref/1'(C)), '__hash_consed_app/2'('ref/1', A))
         ;   true
         ),
         (   var(B)
-        ->  hash_consing:intern(ref(E), '__hash_consed_ref/1'(B))
+        ->  hash_consing:upserted(ref(E), '__hash_consed_ref/1'(B))
         ;   true
         ),
         (   var(C)
-        ->  hash_consing:intern(ref(D), '__hash_consed_ref/1'(C))
+        ->  hash_consing:upserted(ref(D), '__hash_consed_ref/1'(C))
         ;   true
         ),
         (   var(A)
-        ->  hash_consing:intern(app('__hash_consed_ref/1'(B), '__hash_consed_ref/1'(C)), '__hash_consed_app/2'('ref/1', A))
+        ->  hash_consing:upserted(app('__hash_consed_ref/1'(B), '__hash_consed_ref/1'(C)), '__hash_consed_app/2'('ref/1', A))
         ;   true
         )
     ).
@@ -130,20 +130,20 @@ kind(app('__hash_consed_ref/1'(A), '__hash_consed_abs/1'(B)), plain) :-
         ),
         (   var(A),
             ground(ref(D))
-        ->  hash_consing:intern(ref(D), '__hash_consed_ref/1'(A))
+        ->  hash_consing:upserted(ref(D), '__hash_consed_ref/1'(A))
         ;   true
         ),
         (   var(B),
             ground(abs(C))
-        ->  hash_consing:intern(abs(C), '__hash_consed_abs/1'(B))
+        ->  hash_consing:upserted(abs(C), '__hash_consed_abs/1'(B))
         ;   true
         ),
         (   var(A)
-        ->  hash_consing:intern(ref(D), '__hash_consed_ref/1'(A))
+        ->  hash_consing:upserted(ref(D), '__hash_consed_ref/1'(A))
         ;   true
         ),
         (   var(B)
-        ->  hash_consing:intern(abs(C), '__hash_consed_abs/1'(B))
+        ->  hash_consing:upserted(abs(C), '__hash_consed_abs/1'(B))
         ;   true
         )
     ).
@@ -199,13 +199,13 @@ size('__hash_consed_abs/1'(A), B) :-
         ),
         (   var(A),
             ground(abs(C))
-        ->  hash_consing:intern(abs(C), '__hash_consed_abs/1'(A))
+        ->  hash_consing:upserted(abs(C), '__hash_consed_abs/1'(A))
         ;   true
         ),
         size(C, D),
         B is D+1,
         (   var(A)
-        ->  hash_consing:intern(abs(C), '__hash_consed_abs/1'(A))
+        ->  hash_consing:upserted(abs(C), '__hash_consed_abs/1'(A))
         ;   true
         )
     ).
@@ -218,11 +218,11 @@ size('__hash_consed_ref/1'(A), 1) :-
         ),
         (   var(A),
             ground(ref(B))
-        ->  hash_consing:intern(ref(B), '__hash_consed_ref/1'(A))
+        ->  hash_consing:upserted(ref(B), '__hash_consed_ref/1'(A))
         ;   true
         ),
         (   var(A)
-        ->  hash_consing:intern(ref(B), '__hash_consed_ref/1'(A))
+        ->  hash_consing:upserted(ref(B), '__hash_consed_ref/1'(A))
         ;   true
         )
     ).
