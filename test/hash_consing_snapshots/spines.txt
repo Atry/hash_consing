@@ -12,20 +12,20 @@ head('__hash_consed_application/2'('application/2(lambda/1)', A), redex_under_an
         ),
         (   var(B),
             ground(lambda(E))
-        ->  hash_consing:intern(lambda(E), '__hash_consed_lambda/1'(B))
+        ->  hash_consing:upserted(lambda(E), '__hash_consed_lambda/1'(B))
         ;   true
         ),
         (   var(A),
             ground(application(application('__hash_consed_lambda/1'(B), C), D))
-        ->  hash_consing:intern(application(application('__hash_consed_lambda/1'(B), C), D), '__hash_consed_application/2'('application/2(lambda/1)', A))
+        ->  hash_consing:upserted(application(application('__hash_consed_lambda/1'(B), C), D), '__hash_consed_application/2'('application/2(lambda/1)', A))
         ;   true
         ),
         (   var(B)
-        ->  hash_consing:intern(lambda(E), '__hash_consed_lambda/1'(B))
+        ->  hash_consing:upserted(lambda(E), '__hash_consed_lambda/1'(B))
         ;   true
         ),
         (   var(A)
-        ->  hash_consing:intern(application(application('__hash_consed_lambda/1'(B), C), D), '__hash_consed_application/2'('application/2(lambda/1)', A))
+        ->  hash_consing:upserted(application(application('__hash_consed_lambda/1'(B), C), D), '__hash_consed_application/2'('application/2(lambda/1)', A))
         ;   true
         )
     ).
@@ -42,20 +42,20 @@ head('__hash_consed_application/2'('application/2(closure/1)', A), compiled_rede
         ),
         (   var(B),
             ground(closure(E))
-        ->  hash_consing:intern(closure(E), '__hash_consed_closure/1'(B))
+        ->  hash_consing:upserted(closure(E), '__hash_consed_closure/1'(B))
         ;   true
         ),
         (   var(A),
             ground(application(application('__hash_consed_closure/1'(B), C), D))
-        ->  hash_consing:intern(application(application('__hash_consed_closure/1'(B), C), D), '__hash_consed_application/2'('application/2(closure/1)', A))
+        ->  hash_consing:upserted(application(application('__hash_consed_closure/1'(B), C), D), '__hash_consed_application/2'('application/2(closure/1)', A))
         ;   true
         ),
         (   var(B)
-        ->  hash_consing:intern(closure(E), '__hash_consed_closure/1'(B))
+        ->  hash_consing:upserted(closure(E), '__hash_consed_closure/1'(B))
         ;   true
         ),
         (   var(A)
-        ->  hash_consing:intern(application(application('__hash_consed_closure/1'(B), C), D), '__hash_consed_application/2'('application/2(closure/1)', A))
+        ->  hash_consing:upserted(application(application('__hash_consed_closure/1'(B), C), D), '__hash_consed_application/2'('application/2(closure/1)', A))
         ;   true
         )
     ).
@@ -68,11 +68,11 @@ head(application('__hash_consed_lambda/1'(A), _), redex) :-
         ),
         (   var(A),
             ground(lambda(B))
-        ->  hash_consing:intern(lambda(B), '__hash_consed_lambda/1'(A))
+        ->  hash_consing:upserted(lambda(B), '__hash_consed_lambda/1'(A))
         ;   true
         ),
         (   var(A)
-        ->  hash_consing:intern(lambda(B), '__hash_consed_lambda/1'(A))
+        ->  hash_consing:upserted(lambda(B), '__hash_consed_lambda/1'(A))
         ;   true
         )
     ).
@@ -105,7 +105,7 @@ inner('__hash_consed_application/2'(A, B), C) :-
         ),
         (   var(B),
             ground(application(D, E))
-        ->  hash_consing:intern(application(D, E), '__hash_consed_application/2'(A, B))
+        ->  hash_consing:upserted(application(D, E), '__hash_consed_application/2'(A, B))
         ;   true
         ),
         (   nonvar(D),
@@ -117,7 +117,7 @@ inner('__hash_consed_application/2'(A, B), C) :-
         ;   hash_consing:represented_settled(application(C, F), D)
         ),
         (   var(B)
-        ->  hash_consing:intern(application(D, E), '__hash_consed_application/2'(A, B))
+        ->  hash_consing:upserted(application(D, E), '__hash_consed_application/2'(A, B))
         ;   true
         )
     ).

@@ -1,0 +1,183 @@
+load_error(permission_error(reconfigure,variant_constructor,abstraction/2))
+load_error(directive_failed)
+load_error(permission_error(reconfigure,variant_constructor,combination/2))
+load_error(directive_failed)
+predicate(reduced/2)
+reduced(A, B) :-
+    (   nonvar(A),
+        (   A='__hash_consed_abstraction/2'(C)
+        ->  nonvar(C)
+        ;   true
+        ),
+        nonvar(B),
+        (   B='__hash_consed_abstraction/2'(D)
+        ->  nonvar(D)
+        ;   true
+        )
+    ->  hash_consing:represented(abstraction(E, F), B),
+        hash_consing:represented(abstraction(E, F), A)
+    ;   (   nonvar(B),
+            (   B='__hash_consed_abstraction/2'(G)
+            ->  nonvar(G)
+            ;   true
+            )
+        ->  hash_consing:represented(abstraction(E, F), B)
+        ;   true
+        ),
+        (   nonvar(A),
+            (   A='__hash_consed_abstraction/2'(H)
+            ->  nonvar(H)
+            ;   true
+            )
+        ->  hash_consing:represented(abstraction(E, F), A)
+        ;   true
+        ),
+        (   \+ ( nonvar(A),
+                 (   A='__hash_consed_abstraction/2'(I)
+                 ->  nonvar(I)
+                 ;   true
+                 )
+               ),
+            ground(abstraction(E, F))
+        ->  hash_consing:represented(abstraction(E, F), A)
+        ;   true
+        ),
+        (   \+ ( nonvar(B),
+                 (   B='__hash_consed_abstraction/2'(J)
+                 ->  nonvar(J)
+                 ;   true
+                 )
+               ),
+            ground(abstraction(E, F))
+        ->  hash_consing:represented(abstraction(E, F), B)
+        ;   true
+        ),
+        (   nonvar(A),
+            (   A='__hash_consed_abstraction/2'(K)
+            ->  nonvar(K)
+            ;   true
+            )
+        ->  true
+        ;   hash_consing:represented_settled(abstraction(E, F), A)
+        ),
+        (   nonvar(B),
+            (   B='__hash_consed_abstraction/2'(L)
+            ->  nonvar(L)
+            ;   true
+            )
+        ->  true
+        ;   hash_consing:represented_settled(abstraction(E, F), B)
+        )
+    ).
+reduced(A, B) :-
+    (   nonvar(A),
+        (   A='__hash_consed_combination/2'(C)
+        ->  nonvar(C)
+        ;   true
+        )
+    ->  hash_consing:represented(combination(D, E), A),
+        hash_consing:tabled_argument_passed(D, F, G),
+        hash_consing:tabled_argument_passed(H, I, J),
+        reduced(F, I),
+        hash_consing:tabled_argument_returned(G),
+        hash_consing:tabled_argument_returned(J),
+        substituted(H, E, K),
+        hash_consing:tabled_argument_passed(K, L, M),
+        hash_consing:tabled_argument_passed(B, N, O),
+        reduced(L, N),
+        hash_consing:tabled_argument_returned(M),
+        hash_consing:tabled_argument_returned(O)
+    ;   (   nonvar(A),
+            (   A='__hash_consed_combination/2'(P)
+            ->  nonvar(P)
+            ;   true
+            )
+        ->  hash_consing:represented(combination(D, E), A)
+        ;   true
+        ),
+        (   \+ ( nonvar(A),
+                 (   A='__hash_consed_combination/2'(Q)
+                 ->  nonvar(Q)
+                 ;   true
+                 )
+               ),
+            ground(combination(D, E))
+        ->  hash_consing:represented(combination(D, E), A)
+        ;   true
+        ),
+        hash_consing:tabled_argument_passed(D, F, G),
+        hash_consing:tabled_argument_passed(H, I, J),
+        reduced(F, I),
+        hash_consing:tabled_argument_returned(G),
+        hash_consing:tabled_argument_returned(J),
+        substituted(H, E, K),
+        hash_consing:tabled_argument_passed(K, L, M),
+        hash_consing:tabled_argument_passed(B, N, O),
+        reduced(L, N),
+        hash_consing:tabled_argument_returned(M),
+        hash_consing:tabled_argument_returned(O),
+        (   nonvar(A),
+            (   A='__hash_consed_combination/2'(R)
+            ->  nonvar(R)
+            ;   true
+            )
+        ->  true
+        ;   hash_consing:represented_settled(combination(D, E), A)
+        )
+    ).
+predicate(substituted/3)
+substituted(A, B, C) :-
+    (   nonvar(A),
+        (   A='__hash_consed_abstraction/2'(D)
+        ->  nonvar(D)
+        ;   true
+        )
+    ->  hash_consing:represented(abstraction(B, C), A)
+    ;   (   nonvar(A),
+            (   A='__hash_consed_abstraction/2'(E)
+            ->  nonvar(E)
+            ;   true
+            )
+        ->  hash_consing:represented(abstraction(B, C), A)
+        ;   true
+        ),
+        (   \+ ( nonvar(A),
+                 (   A='__hash_consed_abstraction/2'(F)
+                 ->  nonvar(F)
+                 ;   true
+                 )
+               ),
+            ground(abstraction(B, C))
+        ->  hash_consing:represented(abstraction(B, C), A)
+        ;   true
+        ),
+        (   nonvar(A),
+            (   A='__hash_consed_abstraction/2'(G)
+            ->  nonvar(G)
+            ;   true
+            )
+        ->  true
+        ;   hash_consing:represented_settled(abstraction(B, C), A)
+        )
+    ).
+predicate(combined/3)
+combined(A, B, C) :-
+    (   ground([A, B])
+    ->  hash_consing:represented(combination(A, B), D),
+        C=D
+    ;   hash_consing:represented(combination(A, B), D),
+        C=D,
+        hash_consing:represented(combination(A, B), D)
+    ).
+predicate(instantiated/3)
+instantiated(A, B, C) :-
+    substituted(A, B, C).
+predicate(instance/3)
+instance(A, B, C) :-
+    hash_consing:tabled_argument_passed(A, D, E),
+    hash_consing:tabled_argument_passed(B, F, G),
+    hash_consing:tabled_argument_passed(C, H, I),
+    instantiated(D, F, H),
+    hash_consing:tabled_argument_returned(E),
+    hash_consing:tabled_argument_returned(G),
+    hash_consing:tabled_argument_returned(I).
