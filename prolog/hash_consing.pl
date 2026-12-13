@@ -1999,7 +1999,7 @@ head_scheduled([], _, Body, Body) :-
     !.
 head_scheduled(BottomUp, Clause, Body0, (Condition -> Fast ; General)) :-
     reverse(BottomUp, TopDown),
-    top_level_occurrences(BottomUp, BottomUp, TopLevel),
+    top_level_occurrences(BottomUp, TopLevel),
     occurrences_given(TopLevel, Condition),
     occurrences_read(TopDown, Clause-BottomUp, Read),
     occurrences_goal(Read, related, Lookups),
@@ -2040,18 +2040,40 @@ kept_conjoined([Goal | Goals], (Goal, Conjunction)) :-
 %   constructor and the shape. Every other occurrence is kept.
 
 occurrences_read(Occurrences, Clause, Read) :-
-    variables_occurring_more_than_once(Clause, Shared),
-    occurrences_kept_when_read(Occurrences, Shared, Read).
+    copy_term_nat(Occurrences-Clause, Copies-ClauseCopy),
+    term_singletons(ClauseCopy, Singletons),
+    term_variables(ClauseCopy, Variables),
+    variables_marked(Singletons, once),
+    variables_marked(Variables, shared),
+    occurrences_kept_when_read(Occurrences, Copies, Read).
 
-occurrences_kept_when_read([], _, []).
-occurrences_kept_when_read([Occurrence | Occurrences], Shared, Read) :-
+%   variables_marked(+Variables, +Mark): each of Variables that is unbound
+%   becomes Mark. The set operations on the variables of a clause below mark a
+%   copy of the clause, so that each takes time linear in the clause.
+
+variables_marked([], _).
+variables_marked([Variable | Variables], Mark) :-
+    (   var(Variable)
+    ->  Variable = Mark
+    ;   true
+    ),
+    variables_marked(Variables, Mark).
+
+%   occurrences_kept_when_read(+Occurrences, +Copies, -Read): Copies are the
+%   occurrences with the variables that occur once in the clause marked `once`
+%   and the others `shared`.
+
+occurrences_kept_when_read([], [], []).
+occurrences_kept_when_read([Occurrence | Occurrences], [Copy | Copies], Read) :-
     (   Occurrence = occurrence(id, Layer, _, _),
+        Copy = occurrence(_, LayerCopy, _, _),
         layer_arguments(Layer, Arguments),
-        unread_arguments(Arguments, Shared)
+        layer_arguments(LayerCopy, ArgumentCopies),
+        unread_arguments(Arguments, ArgumentCopies)
     ->  Read = Rest
     ;   Read = [Occurrence | Rest]
     ),
-    occurrences_kept_when_read(Occurrences, Shared, Rest).
+    occurrences_kept_when_read(Occurrences, Copies, Rest).
 
 layer_arguments(Layer, Arguments) :-
     (   atom(Layer)
@@ -2059,47 +2081,37 @@ layer_arguments(Layer, Arguments) :-
     ;   compound_name_arguments(Layer, _, Arguments)
     ).
 
-unread_arguments([], _).
-unread_arguments([Argument | Arguments], Shared) :-
+%   unread_arguments(+Arguments, +Copies): each of Arguments is a variable that
+%   occurs once in the clause.
+
+unread_arguments([], []).
+unread_arguments([Argument | Arguments], [Copy | Copies]) :-
     var(Argument),
-    \+ variable_member(Argument, Shared),
-    unread_arguments(Arguments, Shared).
-
-%   variables_occurring_more_than_once(+Term, -Shared): the variables of Term
-%   that occur in it more than once.
-
-variables_occurring_more_than_once(Term, Shared) :-
-    term_singletons(Term, Singletons),
-    term_variables(Term, Variables),
-    variables_not_in(Variables, Singletons, Shared).
-
-variables_not_in([], _, []).
-variables_not_in([Variable | Variables], Excluded, Kept) :-
-    (   variable_member(Variable, Excluded)
-    ->  Kept = Rest
-    ;   Kept = [Variable | Rest]
-    ),
-    variables_not_in(Variables, Excluded, Rest).
+    Copy == once,
+    unread_arguments(Arguments, Copies).
 
 %   An occurrence is at the top when its handle is in the layer of no other
 %   listed occurrence; the layer of an occurrence that must not be interned
 %   is written in place and does not hide what it holds.
 
-top_level_occurrences([], _, []).
-top_level_occurrences([Occurrence | Occurrences], All, TopLevel) :-
-    Occurrence = occurrence(_, _, _, Handle),
-    (   nested_in_another(Handle, All)
+top_level_occurrences(Occurrences, TopLevel) :-
+    copy_term_nat(Occurrences, Copies),
+    occurrences_layers(Copies, Layers),
+    term_variables(Layers, Nested),
+    variables_marked(Nested, nested),
+    occurrences_not_nested(Occurrences, Copies, TopLevel).
+
+occurrences_layers([], []).
+occurrences_layers([occurrence(_, Layer, _, _) | Occurrences], [Layer | Layers]) :-
+    occurrences_layers(Occurrences, Layers).
+
+occurrences_not_nested([], [], []).
+occurrences_not_nested([Occurrence | Occurrences], [occurrence(_, _, _, Handle) | Copies], TopLevel) :-
+    (   nonvar(Handle)
     ->  TopLevel = Rest
     ;   TopLevel = [Occurrence | Rest]
     ),
-    top_level_occurrences(Occurrences, All, Rest).
-
-nested_in_another(Handle, [occurrence(_, Layer, _, _) | Occurrences]) :-
-    (   term_variables(Layer, Variables),
-        variable_member(Handle, Variables)
-    ->  true
-    ;   nested_in_another(Handle, Occurrences)
-    ).
+    occurrences_not_nested(Occurrences, Copies, Rest).
 
 variable_member(Variable, [Candidate | Candidates]) :-
     (   Variable == Candidate

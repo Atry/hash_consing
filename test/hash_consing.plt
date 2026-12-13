@@ -355,6 +355,19 @@ test(loaded_from_this_checkout, [true(File == Expected)]) :-
 
 :- end_tests(library).
 
+:- begin_tests(scheduling).
+
+%   A variable of a clause may carry a goal, left by an earlier term expansion:
+%   the sets of variables read off the clause wake no goal, here one that fails.
+test(a_goal_on_a_variable_is_not_woken, [true(Count-TopCount == 1-1)]) :-
+    freeze(Argument, fail),
+    Layer = apply(Function, Argument),
+    Occurrences = [occurrence(id, Layer, _, _)],
+    hash_consing:occurrences_read(Occurrences, clause(Function, Argument, Layer), Read), length(Read, Count),
+    hash_consing:top_level_occurrences(Occurrences, TopLevel), length(TopLevel, TopCount).
+
+:- end_tests(scheduling).
+
 :- begin_tests(steps, [setup(fixture_loaded(steps)), timeout(1)]).
 
 test(snapshot, [true(Rendered == Snapshot)]) :-
