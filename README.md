@@ -216,6 +216,14 @@ on a layer read back changes that copy only. Keep mutable cells (thunks,
 memory cells updated in place) out of the store. Never mutate an Id: a
 handle that is not one the store gave crashes the process.
 
+## Changes in 0.4.1
+
+Loading a file that opts in takes time linear in the size of its clauses. The
+rewrite of one clause took time quadratic in the number of its occurrences of
+interned constructors, which a clause of thousands of nested terms, written by a
+program, made slow: 4000 of them took 52 million inferences and take 4 million.
+The rewritten clauses are the same.
+
 ## Changes in 0.4.0
 
 - The option `binders` of `rewritten/2` declares variant constructors:
